@@ -8,7 +8,7 @@
 ; expects: the exe with a `data\actions` and `data\export` folder beside it.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "1.0.0"
 #endif
 
 #define AppName "ai_mp3tag"
