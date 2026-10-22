@@ -1,0 +1,35 @@
+[package]
+name = "ai_mp3tag"
+version = "0.1.0"
+edition = "2024"
+description = "A clean-room Rust re-implementation of the core Mp3tag workflow (tag editing, converters, actions, export) with zoomable UI."
+
+[dependencies]
+# GUI: eframe is the native window/app framework for egui (immediate-mode UI).
+eframe = { version = "0.37", features = ["persistence"] }
+# egui_extras provides TableBuilder, which we use for the virtualised file list.
+egui_extras = "0.37"
+# lofty reads/writes ID3v1, ID3v2, APEv2, Vorbis Comments, MP4 atoms, etc.
+lofty = "0.25"
+# Native "open folder" / "save file" dialogs.
+rfd = "0.17"
+# Regular expressions for $regexp(), Filename -> Tag parsing and actions.
+regex = "1"
+# Recursive directory walking when loading a folder.
+walkdir = "2"
+# (De)serialising persisted settings (zoom level, last folder, format strings).
+serde = { version = "1", features = ["derive"] }
+# Decoding cover art for display, and resizing/re-encoding ("Adjust cover").
+# Only the formats tags normally carry are enabled, to keep builds small.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp"] }
+# Formatting dates for %_date% and %_file_mod_date% in export templates.
+chrono = "0.4"
+# HTTP client for MusicBrainz / Cover Art Archive lookups (blocking API,
+# called from a background thread; HTTPS via rustls, no OpenSSL needed).
+ureq = { version = "3", features = ["json"] }
+# JSON parsing of MusicBrainz responses.
+serde_json = "1"
+
+[build-dependencies]
+# Embeds assets/icon.ico and version info into the .exe (see build.rs).
+winresource = "0.1"

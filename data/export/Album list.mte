@@ -1,0 +1,10 @@
+$filename(album-list.txt,utf-8)Album list - created %_date% with %_app%
+=====================================================
+
+$loop(%albumartist%)$if2(%albumartist%,%artist%)
+$loop(%album%)  [%year%] %album%
+$loop(%_path%)      $num(%track%,2). %title% (%_length%)
+$loopend()
+$loopend()
+$loopend()
+%_total_files% file(s)

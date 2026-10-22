@@ -1,0 +1,4 @@
+$filename(playlist.m3u8,utf-8)#EXTM3U
+$loop(%_path%)#EXTINF:%_length_seconds%,%artist% - %title%
+%_path%
+$loopend()

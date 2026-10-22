@@ -1,0 +1,3 @@
+$filename(csv,utf-16)Artist;Album;Track;Title;Year;Genre;Length;Filename
+$loop(%_path%)%artist%;%album%;%track%;%title%;%year%;%genre%;%_length%;%_filename_ext%
+$loopend()
