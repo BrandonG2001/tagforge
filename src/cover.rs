@@ -265,7 +265,7 @@ pub(crate) mod tests {
 
     #[test]
     fn finds_folder_image() {
-        let dir = std::env::temp_dir().join(format!("ai_mp3tag_cover_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tagforge_cover_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "x").unwrap();
         assert_eq!(find_folder_image(&dir), None);

@@ -2,7 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File installer\build.ps1
 #
-# Output: target\installer\ai_mp3tag-<version>-setup.exe
+# Output: target\installer\tagforge-<version>-setup.exe
 # Requires Inno Setup 6 (winget install JRSoftware.InnoSetup).
 
 $ErrorActionPreference = 'Stop'
@@ -27,10 +27,10 @@ Push-Location $root
 try {
     cargo build --release
     if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
-    & $iscc "/DAppVersion=$version" "$PSScriptRoot\ai_mp3tag.iss"
+    & $iscc "/DAppVersion=$version" "$PSScriptRoot\tagforge.iss"
     if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 } finally {
     Pop-Location
 }
 
-Write-Host "Installer: $root\target\installer\ai_mp3tag-$version-setup.exe"
+Write-Host "Installer: $root\target\installer\tagforge-$version-setup.exe"

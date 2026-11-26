@@ -158,24 +158,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ai_mp3tag"
-version = "1.0.0"
-dependencies = [
- "chrono",
- "eframe",
- "egui_extras",
- "image",
- "lofty",
- "regex",
- "rfd",
- "serde",
- "serde_json",
- "ureq",
- "walkdir",
- "winresource",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3570,6 +3552,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "tagforge"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "egui_extras",
+ "image",
+ "lofty",
+ "regex",
+ "rfd",
+ "serde",
+ "serde_json",
+ "ureq",
+ "walkdir",
+ "winresource",
 ]
 
 [[package]]

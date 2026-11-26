@@ -1,16 +1,16 @@
 //! Drawing the main window: menu bar, toolbar, Tag Panel, File List and
 //! status bar. Everything here only *reads* state and calls methods on
-//! [`Mp3TagApp`]; the actual logic lives in `app.rs`.
+//! [`TagForgeApp`]; the actual logic lives in `app.rs`.
 
 use eframe::egui::{self, Align, Button, Layout, RichText, TextEdit};
 use egui_extras::{Column as TableColumn, TableBuilder};
 
-use crate::app::{Column, CoverView, Dialog, KEEP, Mp3TagApp};
+use crate::app::{Column, CoverView, Dialog, KEEP, TagForgeApp};
 use crate::cover::{self, CoverFormat};
 use crate::model::Field;
 use crate::zoom::{MAX_ZOOM, MIN_ZOOM};
 
-impl Mp3TagApp {
+impl TagForgeApp {
     // -----------------------------------------------------------------------
     // Menu bar
     // -----------------------------------------------------------------------

@@ -227,7 +227,7 @@ impl Column {
 // ---------------------------------------------------------------------------
 
 /// Everything that survives a restart. Stored by eframe in its app-data
-/// folder (`%APPDATA%\ai_mp3tag` on Windows).
+/// folder (`%APPDATA%\tagforge` on Windows).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -394,13 +394,13 @@ impl TagPanel {
 
 /// An action postponed by the "unsaved changes" prompt. It runs after the
 /// user chose Save or Don't save (and is dropped on Cancel).
-pub type Deferred = Box<dyn FnOnce(&mut Mp3TagApp, &egui::Context)>;
+pub type Deferred = Box<dyn FnOnce(&mut TagForgeApp, &egui::Context)>;
 
 // ---------------------------------------------------------------------------
 // The application
 // ---------------------------------------------------------------------------
 
-pub struct Mp3TagApp {
+pub struct TagForgeApp {
     /// All files in the list (order of loading). Other structures refer to
     /// files by their index in this vector.
     pub(crate) files: Vec<AudioFile>,
@@ -438,7 +438,7 @@ pub struct Mp3TagApp {
     allow_close: bool,
 }
 
-impl Mp3TagApp {
+impl TagForgeApp {
     /// Called once by eframe at start-up.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Restore persisted settings (zoom level, formats, folders...).
@@ -453,7 +453,7 @@ impl Mp3TagApp {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         settings.zoom.apply(&cc.egui_ctx);
 
-        let mut app = Mp3TagApp {
+        let mut app = TagForgeApp {
             files: Vec::new(),
             visible: Vec::new(),
             selected: BTreeSet::new(),
@@ -476,7 +476,7 @@ impl Mp3TagApp {
             allow_close: false,
         };
 
-        // `ai_mp3tag <folder or file>...` opens those paths on start-up
+        // `tagforge <folder or file>...` opens those paths on start-up
         // (similar to Mp3tag's `/fp:<path>` command-line switch).
         // Command-line paths win over re-opening the last folder.
         let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -510,7 +510,7 @@ impl Mp3TagApp {
         self.current_dir = Some(dir.clone());
         self.settings.last_opened_dir = Some(dir.clone());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-            "ai_mp3tag - {}",
+            "tagforge - {}",
             dir.display()
         )));
         self.start_loading(vec![dir], false, ctx);
@@ -547,7 +547,7 @@ impl Mp3TagApp {
     /// After Save/Don't save the panel is clean, so the retry goes through.
     pub(crate) fn defer_if_unsaved(
         &mut self,
-        retry: impl FnOnce(&mut Mp3TagApp, &egui::Context) + 'static,
+        retry: impl FnOnce(&mut TagForgeApp, &egui::Context) + 'static,
     ) -> bool {
         if !self.panel.is_modified() {
             return false;
@@ -1606,7 +1606,7 @@ fn path_with_stem(path: &Path, stem: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-impl eframe::App for Mp3TagApp {
+impl eframe::App for TagForgeApp {
     /// Called every frame: process input, then draw.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

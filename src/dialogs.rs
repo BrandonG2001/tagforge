@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, RichText, TextEdit};
 
 use crate::actions::{self, ActionGroup};
-use crate::app::{Deferred, Dialog, Mp3TagApp};
+use crate::app::{Deferred, Dialog, TagForgeApp};
 use crate::convert::{self, FilenamePattern};
 use crate::export;
 use crate::model::Field;
@@ -66,7 +66,7 @@ fn placeholder_help(ui: &mut egui::Ui) {
     });
 }
 
-impl Mp3TagApp {
+impl TagForgeApp {
     /// Draw whichever dialog is open, plus the error list window.
     pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
         self.errors_window(ctx);
@@ -608,8 +608,8 @@ impl Mp3TagApp {
 
 fn about_dialog(ctx: &egui::Context) -> bool {
     let mut open = true;
-    window("About ai_mp3tag").open(&mut open).show(ctx, |ui| {
-        ui.heading("ai_mp3tag");
+    window("About tagforge").open(&mut open).show(ctx, |ui| {
+        ui.heading("tagforge");
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.add_space(6.0);
         ui.label(

@@ -247,7 +247,7 @@ mod tests {
     /// Full cycle on real files: tag + rename + cover, undo, redo.
     #[test]
     fn undo_and_redo_on_disk() {
-        let dir = std::env::temp_dir().join(format!("ai_mp3tag_undo_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tagforge_undo_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let original = dir.join("a.wav");
         tag_io::tests::write_test_wav(&original);

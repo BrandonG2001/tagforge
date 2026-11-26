@@ -345,7 +345,7 @@ pub(crate) mod tests {
     /// End-to-end: write tags to a real file, read them back, remove them.
     #[test]
     fn round_trip_on_disk() {
-        let dir = std::env::temp_dir().join(format!("ai_mp3tag_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tagforge_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.wav");
         write_test_wav(&path);

@@ -1,5 +1,5 @@
 [package]
-name = "ai_mp3tag"
+name = "tagforge"
 version = "1.0.0"
 edition = "2024"
 description = "A clean-room Rust re-implementation of the core Mp3tag workflow (tag editing, converters, actions, export) with zoomable UI."

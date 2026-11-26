@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use eframe::egui::{self, RichText};
 
-use crate::app::{Dialog, Mp3TagApp};
+use crate::app::{Dialog, TagForgeApp};
 use crate::cover::{self, CoverEdit};
 use crate::model::{AudioFile, Field};
 use crate::musicbrainz::{self, CoverSize, Release, ReleaseSummary, TrackRef};
@@ -344,7 +344,7 @@ fn mmss(secs: u64) -> String {
 // Dialog UI
 // ---------------------------------------------------------------------------
 
-impl Mp3TagApp {
+impl TagForgeApp {
     /// Tag Sources > MusicBrainz...
     pub(crate) fn open_lookup(&mut self) {
         let sel = self.selected_in_order();

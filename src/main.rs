@@ -1,4 +1,4 @@
-//! ai_mp3tag - a Rust re-implementation of the core of Mp3tag
+//! tagforge - a Rust re-implementation of the core of Mp3tag
 //! (https://www.mp3tag.de), built by studying Mp3tag 3.36.1 with
 //! REA + Ghidra and its shipped data files.
 //!
@@ -49,7 +49,7 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 fn main() -> eframe::Result {
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("ai_mp3tag")
+        .with_title("tagforge")
         .with_inner_size([1200.0, 720.0])
         .with_min_inner_size([640.0, 400.0])
         // Accept files/folders dragged in from Explorer.
@@ -65,8 +65,8 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "ai_mp3tag",
+        "tagforge",
         options,
-        Box::new(|cc| Ok(Box::new(app::Mp3TagApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(app::TagForgeApp::new(cc)))),
     )
 }

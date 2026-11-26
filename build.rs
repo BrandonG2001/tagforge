@@ -14,8 +14,8 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico")
             // Shown in Explorer > Properties > Details.
-            .set("FileDescription", "ai_mp3tag - audio tag editor")
-            .set("ProductName", "ai_mp3tag");
+            .set("FileDescription", "tagforge - audio tag editor")
+            .set("ProductName", "tagforge");
         // Needs the Windows SDK's rc.exe (MSVC toolchain); fail the build
         // with a clear message rather than silently shipping without an icon.
         res.compile()

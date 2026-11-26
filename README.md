@@ -1,4 +1,4 @@
-# ai_mp3tag
+# tagforge
 
 A Rust re-implementation of the core workflow of **Mp3tag 3.36.1** (the
 Windows tag editor). It was built by studying the shipped program with
@@ -28,9 +28,9 @@ Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftw
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-This builds the release exe and writes `target\installer\ai_mp3tag-<version>-setup.exe`.
+This builds the release exe and writes `target\installer\tagforge-<version>-setup.exe`.
 The installer puts the exe and the `data` folder in Program Files, adds Start menu
-and (optionally) desktop shortcuts, and can add an "Open in ai_mp3tag" item to the
+and (optionally) desktop shortcuts, and can add an "Open in tagforge" item to the
 Explorer folder right-click menu. It installs per-user without admin rights unless
 you choose "all users". You can remove it from Settings > Apps.
 
@@ -100,7 +100,7 @@ data/
 ```
 
 Architecture in one sentence: `views.rs`/`dialogs.rs` *draw* and call methods
-on `Mp3TagApp` (`app.rs`). Those methods use the pure modules (`script`,
+on `TagForgeApp` (`app.rs`). Those methods use the pure modules (`script`,
 `convert`, `actions`, `export`, `filter`) and `tag_io` to touch the disk.
 
 ## What was learned from the binary (REA + Ghidra)

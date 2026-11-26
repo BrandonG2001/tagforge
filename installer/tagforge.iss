@@ -1,4 +1,4 @@
-; Inno Setup script for ai_mp3tag.
+; Inno Setup script for tagforge.
 ;
 ; Build with installer\build.ps1, which compiles the release binary and passes
 ; the version from Cargo.toml (/DAppVersion=...). Compiling this file directly
@@ -11,8 +11,8 @@
   #define AppVersion "1.0.0"
 #endif
 
-#define AppName "ai_mp3tag"
-#define AppExe  "ai_mp3tag.exe"
+#define AppName "tagforge"
+#define AppExe  "tagforge.exe"
 ; Paths are relative to this script's folder.
 #define Root    ".."
 
