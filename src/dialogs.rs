@@ -104,7 +104,8 @@ impl TagForgeApp {
         window("Errors").open(&mut open).show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for e in &self.errors {
-                    ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
+                    // `{e:#}` = the error with its context chain on one line.
+                    ui.label(RichText::new(format!("{e:#}")).color(ui.visuals().error_fg_color));
                 }
             });
         });
@@ -155,7 +156,8 @@ impl TagForgeApp {
                                     }
                                     Err(e) => {
                                         ui.label(
-                                            RichText::new(e).color(ui.visuals().error_fg_color),
+                                            RichText::new(e.to_string())
+                                                .color(ui.visuals().error_fg_color),
                                         );
                                     }
                                 }
@@ -193,7 +195,7 @@ impl TagForgeApp {
                 let pattern = FilenamePattern::compile(&self.settings.filename_to_tag_format);
                 match &pattern {
                     Err(e) => {
-                        ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
+                        ui.label(RichText::new(e.to_string()).color(ui.visuals().error_fg_color));
                     }
                     Ok(pattern) => {
                         ui.label(format!("Preview ({} file(s)):", sel.len()));
@@ -280,8 +282,10 @@ impl TagForgeApp {
                                 ui.label("→");
                                 match convert::tag_to_tag(f, &self.settings.tag_to_tag_format) {
                                     Ok(v) => ui.label(v),
-                                    Err(e) => ui
-                                        .label(RichText::new(e).color(ui.visuals().error_fg_color)),
+                                    Err(e) => ui.label(
+                                        RichText::new(e.to_string())
+                                            .color(ui.visuals().error_fg_color),
+                                    ),
                                 };
                                 ui.end_row();
                             }
@@ -349,7 +353,9 @@ impl TagForgeApp {
                             }
                         }
                         Err(e) => {
-                            ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
+                            ui.label(
+                                RichText::new(e.to_string()).color(ui.visuals().error_fg_color),
+                            );
                         }
                     }
                 } else {

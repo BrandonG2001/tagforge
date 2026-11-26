@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use lofty::config::WriteOptions;
+use lofty::error::{FileEncodingError, FileParseError};
 // The prelude's `AudioFile` trait (needed for `.properties()`) is shadowed
 // by our own `model::AudioFile` struct, so import the trait anonymously.
 use lofty::TextEncoding;
@@ -25,6 +26,26 @@ use lofty::tag::{Tag, TagType};
 
 use crate::cover::{self, CoverEdit, CoverFormat, CoverSummary};
 use crate::model::{AudioFile, Field};
+
+/// Why reading, writing or removing a tag failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TagIoError {
+    /// lofty could not read or parse the file.
+    #[error(transparent)]
+    Parse(#[from] FileParseError),
+    /// lofty could not write or strip a tag.
+    #[error(transparent)]
+    Encode(#[from] FileEncodingError),
+    /// Opening the file for writing failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The container has no tag format lofty can write.
+    #[error("file format does not support tags")]
+    TagsUnsupported,
+    /// A pending cover is not an image format tags can carry.
+    #[error("cover is not a JPEG/PNG/GIF/BMP image")]
+    UnsupportedCover,
+}
 
 /// File extensions we list in the File List (lower-case, without dot).
 /// This mirrors the formats lofty can tag.
@@ -164,18 +185,21 @@ fn front_picture(tag: &Tag) -> Option<&Picture> {
 
 /// Load the cover image bytes of one file (for display or extraction).
 /// `Ok(None)` means the file has no cover.
-pub fn read_cover(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+///
+/// # Errors
+///
+/// Returns [`TagIoError::Parse`] if the file cannot be parsed.
+pub fn read_cover(path: &Path) -> Result<Option<Vec<u8>>, TagIoError> {
+    let tagged = lofty::read_from_path(path)?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     Ok(tag.and_then(front_picture).map(|p| p.data().to_vec()))
 }
 
 /// Apply a pending cover change to a lofty tag (used by [`write_file`]).
-fn apply_cover_edit(tag: &mut Tag, edit: &CoverEdit) -> Result<(), String> {
+fn apply_cover_edit(tag: &mut Tag, edit: &CoverEdit) -> Result<(), TagIoError> {
     match edit {
         CoverEdit::Set(data) => {
-            let format = CoverFormat::detect(data)
-                .ok_or_else(|| "cover is not a JPEG/PNG/GIF/BMP image".to_string())?;
+            let format = CoverFormat::detect(data).ok_or(TagIoError::UnsupportedCover)?;
             // Replace the front cover only. Back covers, booklets etc. stay.
             // A file whose only picture has type "Other" is treated as having
             // that as its front cover (many taggers write "Other"), so it is
@@ -208,8 +232,15 @@ fn apply_cover_edit(tag: &mut Tag, edit: &CoverEdit) -> Result<(), String> {
 ///
 /// Only the file's primary tag format is written (e.g. ID3v2.4 for MP3,
 /// Vorbis Comments for FLAC/OGG). If the file has no tag yet, one is created.
-pub fn write_file(file: &AudioFile) -> Result<(), String> {
-    let mut tagged = lofty::read_from_path(&file.path).map_err(|e| e.to_string())?;
+///
+/// # Errors
+///
+/// Returns [`TagIoError::Parse`] or [`TagIoError::Encode`] if the file
+/// cannot be parsed or saved,
+/// [`TagIoError::TagsUnsupported`] if it cannot hold a tag, and
+/// [`TagIoError::UnsupportedCover`] for a pending cover of the wrong format.
+pub fn write_file(file: &AudioFile) -> Result<(), TagIoError> {
+    let mut tagged = lofty::read_from_path(&file.path)?;
 
     let tag_type = tagged.primary_tag_type();
     if tagged.primary_tag().is_none() {
@@ -217,7 +248,7 @@ pub fn write_file(file: &AudioFile) -> Result<(), String> {
     }
     let tag = tagged
         .primary_tag_mut()
-        .ok_or_else(|| "file format does not support tags".to_string())?;
+        .ok_or(TagIoError::TagsUnsupported)?;
 
     for field in Field::ALL {
         let value = file.get(field).trim();
@@ -265,7 +296,7 @@ pub fn write_file(file: &AudioFile) -> Result<(), String> {
             if value.is_empty() {
                 continue; // already removed above
             }
-            let id = FrameId::new(frame_id).map_err(|e| e.to_string())?;
+            let id = FrameId::new(frame_id).expect("TRCK and TPOS are valid frame ids");
             id3.remove(&id).for_each(drop);
             id3.insert(Frame::Text(TextInformationFrame::new(
                 id,
@@ -273,18 +304,23 @@ pub fn write_file(file: &AudioFile) -> Result<(), String> {
                 value.to_string(),
             )));
         }
-        return id3
-            .save_to_path(&file.path, WriteOptions::default())
-            .map_err(|e| e.to_string());
+        id3.save_to_path(&file.path, WriteOptions::default())?;
+        return Ok(());
     }
 
-    tag.save_to_path(&file.path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    tag.save_to_path(&file.path, WriteOptions::default())?;
+    Ok(())
 }
 
 /// Remove *all* tag formats from a file (Mp3tag: File > Remove tag, Ctrl+R).
-pub fn remove_tags(path: &Path) -> Result<(), String> {
-    let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+///
+/// # Errors
+///
+/// Returns [`TagIoError::Parse`] if the file cannot be parsed,
+/// [`TagIoError::Encode`] if a tag cannot be stripped, and [`TagIoError::Io`] if it cannot be opened for
+/// writing.
+pub fn remove_tags(path: &Path) -> Result<(), TagIoError> {
+    let tagged = lofty::read_from_path(path)?;
     let types: Vec<TagType> = tagged.tags().iter().map(|t| t.tag_type()).collect();
     for t in types {
         // Workaround: lofty 0.25's `TagType::remove_from_path` opens the file
@@ -293,10 +329,8 @@ pub fn remove_tags(path: &Path) -> Result<(), String> {
         let mut handle = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        t.remove_from(&mut handle, WriteOptions::default())
-            .map_err(|e| e.to_string())?;
+            .open(path)?;
+        t.remove_from(&mut handle, WriteOptions::default())?;
     }
     Ok(())
 }

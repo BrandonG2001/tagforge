@@ -44,9 +44,34 @@ pub type Resolver<'a> = dyn Fn(&str) -> Option<String> + 'a;
 // Parsing
 // ---------------------------------------------------------------------------
 
-/// Parse a format string into nodes. Returns a human-readable error on
-/// syntax problems (e.g. a missing closing parenthesis).
-pub fn parse(input: &str) -> Result<Vec<Node>, String> {
+/// A syntax error in a format string.
+///
+/// `thiserror`'s `#[derive(Error)]` writes the `std::error::Error` and
+/// `Display` impls for us; each `#[error("...")]` is the message shown to the
+/// user (fields are interpolated like an f-string in Python).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ScriptError {
+    /// A `%name` with no closing `%`.
+    #[error("Unterminated placeholder starting at position {position}")]
+    UnterminatedPlaceholder {
+        /// Character index just after the opening `%`.
+        position: usize,
+    },
+    /// A `$name(` call with no closing `)`.
+    #[error("Missing ')' for function ${name}")]
+    MissingParen {
+        /// The function name, as written.
+        name: String,
+    },
+}
+
+/// Parse a format string into nodes.
+///
+/// # Errors
+///
+/// Returns a [`ScriptError`] on syntax problems (e.g. a missing closing
+/// parenthesis).
+pub fn parse(input: &str) -> Result<Vec<Node>, ScriptError> {
     let mut p = Parser {
         chars: input.chars().collect(),
         pos: 0,
@@ -73,7 +98,7 @@ impl Parser {
 
     /// Parse nodes until end of input, or - when `in_args` is true - until
     /// an argument separator `,` or the closing `)` of a function call.
-    fn parse_sequence(&mut self, in_args: bool) -> Result<Vec<Node>, String> {
+    fn parse_sequence(&mut self, in_args: bool) -> Result<Vec<Node>, ScriptError> {
         let mut nodes = Vec::new();
         // Literal characters are collected here and flushed as one Text node.
         let mut text = String::new();
@@ -97,10 +122,7 @@ impl Parser {
                         self.pos += 1;
                     }
                     if self.peek().is_none() {
-                        return Err(format!(
-                            "Unterminated placeholder starting at position {}",
-                            start
-                        ));
+                        return Err(ScriptError::UnterminatedPlaceholder { position: start });
                     }
                     let name: String = self.chars[start..self.pos].iter().collect();
                     self.pos += 1; // closing '%'
@@ -145,7 +167,7 @@ impl Parser {
                                 self.pos += 1;
                                 break;
                             }
-                            _ => return Err(format!("Missing ')' for function ${name}")),
+                            _ => return Err(ScriptError::MissingParen { name }),
                         }
                     }
                     // `$f()` has no arguments rather than one empty argument.
@@ -191,8 +213,12 @@ impl Parser {
 // Evaluation
 // ---------------------------------------------------------------------------
 
-/// Convenience: parse + evaluate. Syntax errors are returned as `Err`.
-pub fn render(format: &str, resolve: &Resolver<'_>) -> Result<String, String> {
+/// Convenience: parse + evaluate.
+///
+/// # Errors
+///
+/// Returns a [`ScriptError`] if `format` has a syntax error.
+pub fn render(format: &str, resolve: &Resolver<'_>) -> Result<String, ScriptError> {
     Ok(eval(&parse(format)?, resolve))
 }
 
@@ -499,7 +525,15 @@ mod tests {
 
     #[test]
     fn syntax_errors() {
-        assert!(parse("$upper(%artist%").is_err());
-        assert!(parse("%artist").is_err());
+        assert_eq!(
+            parse("$upper(%artist%"),
+            Err(ScriptError::MissingParen {
+                name: "upper".into()
+            })
+        );
+        assert_eq!(
+            parse("%artist"),
+            Err(ScriptError::UnterminatedPlaceholder { position: 1 })
+        );
     }
 }

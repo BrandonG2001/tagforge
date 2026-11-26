@@ -15,7 +15,39 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::model::{AudioFile, Field};
-use crate::script::{self, INVALID_FILENAME_CHARS};
+use crate::script::{self, INVALID_FILENAME_CHARS, ScriptError};
+
+/// Why a Tag -> Filename, Filename -> Tag or rename step failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ConvertError {
+    /// The format string has a syntax error. `#[from]` lets `?` convert a
+    /// `ScriptError` into this variant automatically.
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+    /// Tag -> Filename rendered nothing usable as a name.
+    #[error("The format string produced an empty file name")]
+    EmptyFileName,
+    /// The rename target is taken by another file.
+    #[error("{} already exists", .0.display())]
+    AlreadyExists(PathBuf),
+    /// Creating the target folder or renaming failed.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The path being created or renamed to.
+        path: PathBuf,
+        /// The underlying OS error.
+        source: std::io::Error,
+    },
+    /// A Filename -> Tag pattern with a `%` that is never closed.
+    #[error("Unterminated %placeholder% in pattern")]
+    UnterminatedPattern,
+    /// The pattern compiled to an invalid regular expression.
+    #[error(transparent)]
+    Regex(#[from] regex::Error),
+    /// The file name does not fit the Filename -> Tag pattern.
+    #[error("\"{0}\" does not match the pattern")]
+    NoMatch(String),
+}
 
 // ---------------------------------------------------------------------------
 // Tag -> Filename
@@ -29,7 +61,12 @@ use crate::script::{self, INVALID_FILENAME_CHARS};
 /// * Characters illegal in Windows file names are removed from each path
 ///   component, and trailing dots/spaces are trimmed.
 /// * The original extension is always kept.
-pub fn tag_to_filename(file: &AudioFile, format: &str) -> Result<PathBuf, String> {
+///
+/// # Errors
+///
+/// Returns [`ConvertError::Script`] for a format syntax error and
+/// [`ConvertError::EmptyFileName`] if nothing usable was rendered.
+pub fn tag_to_filename(file: &AudioFile, format: &str) -> Result<PathBuf, ConvertError> {
     let rendered = script::render(format, &|n| file.placeholder(n))?;
 
     // Detect an absolute target like "D:\Music\..." before sanitising, since
@@ -54,7 +91,7 @@ pub fn tag_to_filename(file: &AudioFile, format: &str) -> Result<PathBuf, String
         .filter(|c| !c.is_empty())
         .collect();
     let Some((name, dirs)) = components.split_last() else {
-        return Err("The format string produced an empty file name".into());
+        return Err(ConvertError::EmptyFileName);
     };
 
     let mut path = base;
@@ -94,7 +131,12 @@ pub fn sanitize_component(s: &str) -> String {
 
 /// Rename `file` on disk to `new_path`, creating sub-folders as needed, and
 /// update `file.path` on success. Refuses to overwrite an existing file.
-pub fn rename_file(file: &mut AudioFile, new_path: &Path) -> Result<(), String> {
+///
+/// # Errors
+///
+/// Returns [`ConvertError::AlreadyExists`] if `new_path` is taken, or
+/// [`ConvertError::Io`] if a folder cannot be created or the rename fails.
+pub fn rename_file(file: &mut AudioFile, new_path: &Path) -> Result<(), ConvertError> {
     if file.path == new_path {
         return Ok(());
     }
@@ -105,12 +147,18 @@ pub fn rename_file(file: &mut AudioFile, new_path: &Path) -> Result<(), String> 
         .to_string_lossy()
         .eq_ignore_ascii_case(&new_path.to_string_lossy());
     if new_path.exists() && !same_ignoring_case {
-        return Err(format!("{} already exists", new_path.display()));
+        return Err(ConvertError::AlreadyExists(new_path.to_path_buf()));
     }
     if let Some(parent) = new_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(|source| ConvertError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
     }
-    std::fs::rename(&file.path, new_path).map_err(|e| e.to_string())?;
+    std::fs::rename(&file.path, new_path).map_err(|source| ConvertError::Io {
+        path: new_path.to_path_buf(),
+        source,
+    })?;
     file.path = new_path.to_path_buf();
     Ok(())
 }
@@ -133,16 +181,20 @@ pub struct FilenamePattern {
 }
 
 impl FilenamePattern {
-    pub fn compile(pattern: &str) -> Result<Self, String> {
+    /// Compile a pattern such as `%track% - %artist% - %title%`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConvertError::UnterminatedPattern`] for an unclosed `%`, or
+    /// [`ConvertError::Regex`] if the generated regex is rejected.
+    pub fn compile(pattern: &str) -> Result<Self, ConvertError> {
         let mut regex_src = String::from("^");
         let mut groups = Vec::new();
         let mut rest = pattern;
         while let Some(start) = rest.find('%') {
             regex_src.push_str(&escape_literal(&rest[..start]));
             let after = &rest[start + 1..];
-            let end = after
-                .find('%')
-                .ok_or_else(|| "Unterminated %placeholder% in pattern".to_string())?;
+            let end = after.find('%').ok_or(ConvertError::UnterminatedPattern)?;
             let name = &after[..end];
             regex_src.push_str("(.*?)");
             groups.push(Field::from_key(name));
@@ -152,7 +204,7 @@ impl FilenamePattern {
         regex_src.push('$');
 
         let components = pattern.matches(['\\', '/']).count() + 1;
-        let regex = Regex::new(&regex_src).map_err(|e| e.to_string())?;
+        let regex = Regex::new(&regex_src)?;
         Ok(FilenamePattern {
             regex,
             groups,
@@ -161,14 +213,18 @@ impl FilenamePattern {
     }
 
     /// Apply the pattern to a file's name (without extension). Returns the
-    /// field values that would be set, or an error if the name doesn't fit.
-    pub fn extract(&self, file: &AudioFile) -> Result<Vec<(Field, String)>, String> {
+    /// field values that would be set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConvertError::NoMatch`] if the name doesn't fit.
+    pub fn extract(&self, file: &AudioFile) -> Result<Vec<(Field, String)>, ConvertError> {
         let subject = trailing_components(&file.path, self.components);
         let caps = self
             .regex
             .captures(&subject)
-            .ok_or_else(|| format!("\"{subject}\" does not match the pattern"))?;
-        let mut out = Vec::new();
+            .ok_or_else(|| ConvertError::NoMatch(subject.clone()))?;
+        let mut out = Vec::with_capacity(self.groups.len());
         for (i, field) in self.groups.iter().enumerate() {
             if let (Some(field), Some(m)) = (field, caps.get(i + 1)) {
                 out.push((*field, m.as_str().trim().to_string()));
@@ -216,7 +272,11 @@ fn trailing_components(path: &Path, n: usize) -> String {
 
 /// Compute a new value for one field from a format string, e.g. set
 /// ALBUMARTIST to `$if2(%albumartist%,%artist%)`.
-pub fn tag_to_tag(file: &AudioFile, format: &str) -> Result<String, String> {
+///
+/// # Errors
+///
+/// Returns a [`ScriptError`] if `format` has a syntax error.
+pub fn tag_to_tag(file: &AudioFile, format: &str) -> Result<String, ScriptError> {
     script::render(format, &|n| file.placeholder(n))
 }
 
@@ -279,6 +339,9 @@ mod tests {
     #[test]
     fn filename_to_tag_mismatch() {
         let pat = FilenamePattern::compile("%artist% __ %title%").unwrap();
-        assert!(pat.extract(&sample()).is_err());
+        assert!(matches!(
+            pat.extract(&sample()),
+            Err(ConvertError::NoMatch(_))
+        ));
     }
 }

@@ -1,7 +1,8 @@
 [package]
 name = "tagforge"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
 description = "A clean-room Rust re-implementation of the core Mp3tag workflow (tag editing, converters, actions, export) with zoomable UI."
 
 [dependencies]
@@ -29,6 +30,10 @@ chrono = "0.4"
 ureq = { version = "3", features = ["json"] }
 # JSON parsing of MusicBrainz responses.
 serde_json = "1"
+# Typed error enums for the library modules (`#[derive(Error)]`).
+thiserror = "2"
+# Application-level errors with context chains (app.rs).
+anyhow = "1"
 
 [build-dependencies]
 # Embeds assets/icon.ico and version info into the .exe (see build.rs).

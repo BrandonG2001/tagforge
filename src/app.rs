@@ -21,6 +21,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+// `anyhow::Context` adds `.context()` / `.with_context()` to any `Result`,
+// wrapping the error with a message such as the file name. `{e:#}` then
+// prints the whole chain: "song.mp3: file format does not support tags".
+use anyhow::{Context, anyhow};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +37,7 @@ use crate::model::{AudioFile, Field};
 use crate::numbering::{self, NumberingOptions};
 use crate::script::leading_int;
 use crate::tag_io;
+use crate::theme::ColorTheme;
 use crate::undo::{self, History};
 use crate::zoom::Zoom;
 
@@ -233,6 +238,9 @@ impl Column {
 pub struct Settings {
     /// Main-window zoom level (the new feature).
     pub zoom: Zoom,
+    /// Colour theme (View > Theme). Older settings files without it load
+    /// as Dark thanks to `#[serde(default)]` on the struct.
+    pub theme: ColorTheme,
     /// Last folder picked in a dialog (Change *or* Add directory); used as
     /// the start folder for the next folder dialog.
     pub last_dir: Option<PathBuf>,
@@ -264,6 +272,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             zoom: Zoom::default(),
+            theme: ColorTheme::default(),
             last_dir: None,
             last_opened_dir: None,
             reopen_last_dir: true,
@@ -428,7 +437,7 @@ pub struct TagForgeApp {
     /// One-line message in the status bar.
     pub(crate) status: String,
     /// Errors from the last operation, shown in a closable window.
-    pub(crate) errors: Vec<String>,
+    pub(crate) errors: Vec<anyhow::Error>,
     loading: Option<Loading>,
     /// Folder currently shown (for the window title and Refresh).
     pub(crate) current_dir: Option<PathBuf>,
@@ -452,6 +461,7 @@ impl TagForgeApp {
         // bar and saved with the rest of the settings.
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         settings.zoom.apply(&cc.egui_ctx);
+        settings.theme.apply(&cc.egui_ctx);
 
         let mut app = TagForgeApp {
             files: Vec::new(),
@@ -1002,7 +1012,7 @@ impl TagForgeApp {
                         match tag_io::read_cover(&self.files[sel[0]].path) {
                             Ok(Some(data)) => CoverView::image(ctx, Arc::new(data), false),
                             Ok(None) => CoverView::NoCover,
-                            Err(e) => CoverView::Error(e),
+                            Err(e) => CoverView::Error(e.to_string()),
                         }
                     } else {
                         // Mp3tag: "Cover varies" / "Cover in {1} files".
@@ -1048,7 +1058,7 @@ impl TagForgeApp {
                 self.set_pending_cover(CoverEdit::Set(data));
                 self.status = "Cover added - press Save (Ctrl+S) to write it.".into();
             }
-            Err(e) => self.status = e,
+            Err(e) => self.status = e.to_string(),
         }
     }
 
@@ -1123,7 +1133,7 @@ impl TagForgeApp {
                     cover::find_folder_image(&dir).and_then(|p| match cover::load_image_file(&p) {
                         Ok(d) => Some(d),
                         Err(e) => {
-                            errors.push(e);
+                            errors.push(e.into());
                             None
                         }
                     })
@@ -1131,7 +1141,7 @@ impl TagForgeApp {
                 .clone();
             match image {
                 Some(data) => self.files[i].set_cover(CoverEdit::Set(data)),
-                None => errors.push(format!(
+                None => errors.push(anyhow!(
                     "{}: no cover/folder/front image in {}",
                     self.files[i].filename_ext(),
                     dir.display()
@@ -1160,13 +1170,17 @@ impl TagForgeApp {
                 skipped += 1;
                 continue;
             }
-            match tag_io::read_cover(&file.path) {
-                Ok(Some(data)) => match std::fs::write(&target, data) {
-                    Ok(()) => written += 1,
-                    Err(e) => errors.push(format!("{}: {e}", target.display())),
-                },
+            match tag_io::read_cover(&file.path).with_context(|| file.filename_ext()) {
+                Ok(Some(data)) => {
+                    match std::fs::write(&target, data)
+                        .with_context(|| target.display().to_string())
+                    {
+                        Ok(()) => written += 1,
+                        Err(e) => errors.push(e),
+                    }
+                }
                 Ok(None) => {}
-                Err(e) => errors.push(format!("{}: {e}", file.filename_ext())),
+                Err(e) => errors.push(e),
             }
         }
         self.finish(
@@ -1195,17 +1209,21 @@ impl TagForgeApp {
                 self.files[i].set_cover(CoverEdit::Set(out.clone()));
                 continue;
             }
-            let result = tag_io::read_cover(&self.files[i].path).and_then(|d| match d {
-                Some(d) => cover::adjust(&d, max_side, ADJUST_QUALITY),
-                None => Err("no cover".into()),
-            });
+            let result = tag_io::read_cover(&self.files[i].path)
+                .map_err(anyhow::Error::from)
+                .and_then(|data| {
+                    // `Option::context` turns `None` into an error.
+                    let data = data.context("no cover")?;
+                    Ok(cover::adjust(&data, max_side, ADJUST_QUALITY)?)
+                })
+                .with_context(|| self.files[i].filename_ext());
             match result {
                 Ok(out) => {
                     let out = Arc::new(out);
                     done.insert(hash, out.clone());
                     self.files[i].set_cover(CoverEdit::Set(out));
                 }
-                Err(e) => errors.push(format!("{}: {e}", self.files[i].filename_ext())),
+                Err(e) => errors.push(e),
             }
         }
         let written = self.write_files(&sel, &mut errors);
@@ -1246,8 +1264,10 @@ impl TagForgeApp {
             let stem = convert::sanitize_component(&self.panel.filename);
             if !stem.is_empty() && stem != self.files[i].filename() {
                 let target = path_with_stem(&self.files[i].path, &stem);
-                if let Err(e) = convert::rename_file(&mut self.files[i], &target) {
-                    errors.push(format!("{}: {e}", self.files[i].filename_ext()));
+                if let Err(e) = convert::rename_file(&mut self.files[i], &target)
+                    .with_context(|| self.files[i].filename_ext())
+                {
+                    errors.push(e);
                 }
             }
         }
@@ -1257,21 +1277,25 @@ impl TagForgeApp {
     }
 
     /// Write every *dirty* file among `indices`. Returns how many were written.
-    pub(crate) fn write_files(&mut self, indices: &[usize], errors: &mut Vec<String>) -> usize {
+    pub(crate) fn write_files(
+        &mut self,
+        indices: &[usize],
+        errors: &mut Vec<anyhow::Error>,
+    ) -> usize {
         let mut written = 0;
         for &i in indices {
             let file = &mut self.files[i];
             if !file.dirty {
                 continue;
             }
-            match tag_io::write_file(file) {
+            match tag_io::write_file(file).with_context(|| file.filename_ext()) {
                 Ok(()) => {
                     // Re-read so the list shows what is *really* stored now
                     // (new cover summary, values normalised by the format).
                     *file = tag_io::read_file(&file.path);
                     written += 1;
                 }
-                Err(e) => errors.push(format!("{}: {e}", file.filename_ext())),
+                Err(e) => errors.push(e),
             }
         }
         written
@@ -1279,7 +1303,7 @@ impl TagForgeApp {
 
     /// Common tail of every batch operation: status line, error list,
     /// Tag Panel reload and re-sort.
-    pub(crate) fn finish(&mut self, verb: &str, count: usize, errors: Vec<String>) {
+    pub(crate) fn finish(&mut self, verb: &str, count: usize, errors: Vec<anyhow::Error>) {
         self.status = if errors.is_empty() {
             format!("{verb} {count} file(s).")
         } else {
@@ -1298,13 +1322,13 @@ impl TagForgeApp {
         let pending = History::begin(&self.files, &sel, "Remove tag", true);
         for i in sel {
             let path = self.files[i].path.clone();
-            match tag_io::remove_tags(&path) {
+            match tag_io::remove_tags(&path).with_context(|| path.display().to_string()) {
                 Ok(()) => {
                     // Re-read so technical info and the Tag column update.
                     self.files[i] = tag_io::read_file(&path);
                     count += 1;
                 }
-                Err(e) => errors.push(format!("{}: {e}", path.display())),
+                Err(e) => errors.push(e),
             }
         }
         self.history.commit(&self.files, pending);
@@ -1325,10 +1349,11 @@ impl TagForgeApp {
         for i in sel {
             let file = &mut self.files[i];
             let result = convert::tag_to_filename(file, &format)
-                .and_then(|target| convert::rename_file(file, &target));
+                .and_then(|target| convert::rename_file(file, &target))
+                .with_context(|| file.filename_ext());
             match result {
                 Ok(()) => count += 1,
-                Err(e) => errors.push(format!("{}: {e}", file.filename_ext())),
+                Err(e) => errors.push(e),
             }
         }
         self.history.commit(&self.files, pending);
@@ -1348,7 +1373,10 @@ impl TagForgeApp {
         let pending = History::begin(&self.files, &sel, "Filename - Tag", false);
         let mut errors = Vec::new();
         for &i in &sel {
-            match pattern.extract(&self.files[i]) {
+            match pattern
+                .extract(&self.files[i])
+                .with_context(|| self.files[i].filename_ext())
+            {
                 Ok(values) => {
                     for (field, value) in values {
                         self.files[i].set(field, value);
@@ -1373,7 +1401,9 @@ impl TagForgeApp {
         let pending = History::begin(&self.files, &sel, "Tag - Tag", false);
         let mut errors = Vec::new();
         for &i in &sel {
-            match convert::tag_to_tag(&self.files[i], &format) {
+            match convert::tag_to_tag(&self.files[i], &format)
+                .with_context(|| self.files[i].filename_ext())
+            {
                 Ok(v) => self.files[i].set(field, v),
                 Err(e) => errors.push(e),
             }
@@ -1404,8 +1434,10 @@ impl TagForgeApp {
             if let Some(stem) = outcome.new_stem {
                 let stem = convert::sanitize_component(&stem);
                 let target = path_with_stem(&self.files[i].path, &stem);
-                if let Err(e) = convert::rename_file(&mut self.files[i], &target) {
-                    errors.push(format!("{}: {e}", self.files[i].filename_ext()));
+                if let Err(e) = convert::rename_file(&mut self.files[i], &target)
+                    .with_context(|| self.files[i].filename_ext())
+                {
+                    errors.push(e);
                 }
             }
         }

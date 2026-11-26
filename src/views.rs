@@ -8,6 +8,7 @@ use egui_extras::{Column as TableColumn, TableBuilder};
 use crate::app::{Column, CoverView, Dialog, KEEP, TagForgeApp};
 use crate::cover::{self, CoverFormat};
 use crate::model::Field;
+use crate::theme::ColorTheme;
 use crate::zoom::{MAX_ZOOM, MIN_ZOOM};
 
 impl TagForgeApp {
@@ -173,6 +174,16 @@ impl TagForgeApp {
                         }
                     });
                     ui.separator();
+                    ui.menu_button("Theme", |ui| {
+                        for theme in ColorTheme::ALL {
+                            if ui
+                                .radio_value(&mut self.settings.theme, theme, theme.label())
+                                .clicked()
+                            {
+                                theme.apply(&ctx);
+                            }
+                        }
+                    });
                     ui.menu_button("Zoom", |ui| {
                         let zoom = &mut self.settings.zoom;
                         if ui

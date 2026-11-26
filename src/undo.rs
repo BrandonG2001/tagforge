@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use anyhow::{Context, anyhow};
+
 use crate::convert;
 use crate::cover::CoverEdit;
 use crate::model::{AudioFile, Field};
@@ -173,7 +175,8 @@ pub struct Applied {
     /// (path before, path after) for every file that was restored, so the
     /// File List can refresh those rows.
     pub moved: Vec<(PathBuf, PathBuf)>,
-    pub errors: Vec<String>,
+    /// Files that could not be restored, each with its path as context.
+    pub errors: Vec<anyhow::Error>,
 }
 
 /// Write an entry's stored states back to disk.
@@ -185,7 +188,7 @@ pub fn apply(entry: UndoEntry) -> Applied {
     for item in entry.items {
         let mut file = tag_io::read_file(&item.current);
         if let Some(e) = &file.error {
-            errors.push(format!("Cannot undo {}: {e}", item.current.display()));
+            errors.push(anyhow!("Cannot undo {}: {e}", item.current.display()));
             continue;
         }
 
@@ -209,17 +212,17 @@ pub fn apply(entry: UndoEntry) -> Applied {
                 None => CoverEdit::Remove,
             });
         }
-        if let Err(e) = tag_io::write_file(&file) {
-            errors.push(format!("Cannot undo {}: {e}", item.current.display()));
+        if let Err(e) = tag_io::write_file(&file)
+            .with_context(|| format!("Cannot undo {}", item.current.display()))
+        {
+            errors.push(e);
             continue;
         }
         if file.path != item.restore.path
             && let Err(e) = convert::rename_file(&mut file, &item.restore.path)
+                .with_context(|| format!("Cannot undo rename of {}", item.current.display()))
         {
-            errors.push(format!(
-                "Cannot undo rename of {}: {e}",
-                item.current.display()
-            ));
+            errors.push(e);
         }
 
         moved.push((item.current.clone(), file.path.clone()));

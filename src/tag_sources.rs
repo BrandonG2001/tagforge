@@ -23,7 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::app::{Dialog, TagForgeApp};
 use crate::cover::{self, CoverEdit};
 use crate::model::{AudioFile, Field};
-use crate::musicbrainz::{self, CoverSize, Release, ReleaseSummary, TrackRef};
+use crate::musicbrainz::{self, CoverSize, LookupError, Release, ReleaseSummary, TrackRef};
 use crate::script::leading_int;
 use crate::undo::History;
 
@@ -32,10 +32,10 @@ const PREVIEW_PX: u32 = 300;
 
 /// Results sent back by the worker thread.
 enum Msg {
-    Search(Result<Vec<ReleaseSummary>, String>),
+    Search(Result<Vec<ReleaseSummary>, LookupError>),
     // Boxed: a full release is much larger than the other messages.
-    Release(Result<Box<Release>, String>),
-    Cover(Result<Option<Vec<u8>>, String>),
+    Release(Result<Box<Release>, LookupError>),
+    Cover(Result<Option<Vec<u8>>, LookupError>),
 }
 
 /// Cover of the chosen release.
@@ -208,9 +208,9 @@ impl LookupDialog {
                 }
                 Msg::Cover(Ok(Some(bytes))) => self.cover = decode_cover(ctx, bytes),
                 Msg::Cover(Ok(None)) => self.cover = CoverState::Missing,
-                Msg::Cover(Err(e)) => self.cover = CoverState::Failed(e),
+                Msg::Cover(Err(e)) => self.cover = CoverState::Failed(e.to_string()),
                 Msg::Search(Err(e)) | Msg::Release(Err(e)) => {
-                    self.error = Some(e);
+                    self.error = Some(e.to_string());
                     if matches!(self.cover, CoverState::Loading) {
                         self.cover = CoverState::None;
                     }

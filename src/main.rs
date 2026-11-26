@@ -39,6 +39,7 @@ mod numbering;
 mod script;
 mod tag_io;
 mod tag_sources;
+mod theme;
 mod undo;
 mod views;
 mod zoom;

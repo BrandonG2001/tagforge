@@ -15,7 +15,7 @@ REA + Ghidra and reading its data files. It also adds one new feature:
 ```powershell
 cargo run --release                       # start empty
 cargo run --release -- "D:\Music\Queen"   # open a folder on start-up
-cargo test                                # 25 unit/integration tests
+cargo test                                # 49 unit/integration tests
 ```
 
 You can also drag folders or files from Explorer onto the window.
@@ -58,8 +58,9 @@ you choose "all users". You can remove it from Settings > Apps.
 | Filter (`queen`, `artist:queen`, `-live`, `"two words"`, `_covers:0`) | toolbar | F3 |
 | Select all / invert / remove from list / arrow keys | Edit | Ctrl+A / Ctrl+Shift+A / Del |
 | **Zoom in / out / reset** (new) | View > Zoom, status bar | Ctrl+= / Ctrl+- / Ctrl+0, Ctrl+wheel |
+| **Colour themes** (new): Dark (default), Light, Dark blue, Gray | View > Theme | |
 
-The zoom level (50 % to 300 %), the format strings, the folders and the hidden
+The zoom level (50 % to 300 %), the theme, the format strings, the folders and the hidden
 columns are saved between runs.
 
 Supported formats: MP3, FLAC, OGG/Opus/Speex, M4A/MP4/AAC, APE, WavPack,
@@ -82,6 +83,7 @@ src/
   export.rs   .mte export-template parser ($filename, $loop/$loopend)
   filter.rs   filter box syntax
   zoom.rs     NEW: zoom state, shortcuts, Ctrl+wheel
+  theme.rs    NEW: Dark / Light / Dark blue / Gray colour themes
   undo.rs     undo/redo history: snapshot before, restore (and invert) after
   numbering.rs auto-numbering logic (pure, previewable)
   musicbrainz.rs MusicBrainz/Cover Art Archive client: JSON types, rate limit, field mapping
@@ -145,3 +147,8 @@ on `TagForgeApp` (`app.rs`). Those methods use the pure modules (`script`,
   search-box syntax.
 - Workaround in `tag_io::remove_tags`: lofty 0.25's
   `TagType::remove_from_path` opens files read-only, so we open the handle ourselves.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.

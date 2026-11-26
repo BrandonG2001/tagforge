@@ -473,8 +473,31 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Why a MusicBrainz or Cover Art Archive request failed.
+#[derive(Debug, thiserror::Error)]
+pub enum LookupError {
+    /// Both search boxes were empty.
+    #[error("Enter an artist and/or album to search for.")]
+    EmptyQuery,
+    /// MusicBrainz kept answering 503 after all retries.
+    #[error("MusicBrainz is busy right now - please try again in a minute.")]
+    Busy,
+    /// The release id is unknown (HTTP 404).
+    #[error("Not found on MusicBrainz.")]
+    NotFound,
+    /// Network failure or an unexpected HTTP status.
+    #[error("Could not reach MusicBrainz: {0}")]
+    Network(ureq::Error),
+    /// The JSON body did not have the expected shape.
+    #[error("Unexpected answer from MusicBrainz: {0}")]
+    BadResponse(ureq::Error),
+    /// Downloading the cover image failed.
+    #[error("Cover download failed: {0}")]
+    CoverDownload(ureq::Error),
+}
+
 /// GET a MusicBrainz JSON resource, with rate limiting and retries on 503.
-fn mb_get<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Result<T, String> {
+fn mb_get<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Result<T, LookupError> {
     let agent = agent();
     let mut attempt = 0;
     loop {
@@ -491,27 +514,30 @@ fn mb_get<T: DeserializeOwned>(url: &str, query: &[(&str, &str)]) -> Result<T, S
                 return resp
                     .body_mut()
                     .read_json::<T>()
-                    .map_err(|e| format!("Unexpected answer from MusicBrainz: {e}"));
+                    .map_err(LookupError::BadResponse);
             }
             // "Server busy" = rate limited: back off and try again.
             Err(ureq::Error::StatusCode(503)) if attempt < 4 => {
                 attempt += 1;
                 std::thread::sleep(Duration::from_secs(2 * attempt));
             }
-            Err(ureq::Error::StatusCode(503)) => {
-                return Err("MusicBrainz is busy right now - please try again in a minute.".into());
-            }
-            Err(ureq::Error::StatusCode(404)) => return Err("Not found on MusicBrainz.".into()),
-            Err(e) => return Err(format!("Could not reach MusicBrainz: {e}")),
+            Err(ureq::Error::StatusCode(503)) => return Err(LookupError::Busy),
+            Err(ureq::Error::StatusCode(404)) => return Err(LookupError::NotFound),
+            Err(e) => return Err(LookupError::Network(e)),
         }
     }
 }
 
 /// Search releases by artist and album (best matches first).
-pub fn search(artist: &str, album: &str) -> Result<Vec<ReleaseSummary>, String> {
+///
+/// # Errors
+///
+/// Returns [`LookupError::EmptyQuery`] if both terms are blank, otherwise any
+/// request error described on [`LookupError`].
+pub fn search(artist: &str, album: &str) -> Result<Vec<ReleaseSummary>, LookupError> {
     let query = build_query(artist, album);
     if query.is_empty() {
-        return Err("Enter an artist and/or album to search for.".into());
+        return Err(LookupError::EmptyQuery);
     }
     let resp: SearchResponse = mb_get(
         &format!("{MB_BASE}/release/"),
@@ -521,7 +547,12 @@ pub fn search(artist: &str, album: &str) -> Result<Vec<ReleaseSummary>, String> 
 }
 
 /// Fetch one release with tracks, credits, labels and genres.
-pub fn release(id: &str) -> Result<Release, String> {
+///
+/// # Errors
+///
+/// Returns [`LookupError::NotFound`] for an unknown id, otherwise any
+/// request error described on [`LookupError`].
+pub fn release(id: &str) -> Result<Release, LookupError> {
     mb_get(
         &format!("{MB_BASE}/release/{id}"),
         &[
@@ -536,7 +567,11 @@ pub fn release(id: &str) -> Result<Release, String> {
 
 /// Download the front cover from the Cover Art Archive.
 /// `Ok(None)` means the release has no front cover.
-pub fn cover(release_id: &str, size: CoverSize) -> Result<Option<Vec<u8>>, String> {
+///
+/// # Errors
+///
+/// Returns [`LookupError::CoverDownload`] if the download fails.
+pub fn cover(release_id: &str, size: CoverSize) -> Result<Option<Vec<u8>>, LookupError> {
     let url = format!("{CAA_BASE}/release/{release_id}/front{}", size.suffix());
     match agent().get(&url).header("User-Agent", USER_AGENT).call() {
         Ok(mut resp) => resp
@@ -545,9 +580,9 @@ pub fn cover(release_id: &str, size: CoverSize) -> Result<Option<Vec<u8>>, Strin
             .limit(MAX_COVER_BYTES)
             .read_to_vec()
             .map(Some)
-            .map_err(|e| format!("Cover download failed: {e}")),
+            .map_err(LookupError::CoverDownload),
         Err(ureq::Error::StatusCode(404)) => Ok(None),
-        Err(e) => Err(format!("Cover download failed: {e}")),
+        Err(e) => Err(LookupError::CoverDownload(e)),
     }
 }
 

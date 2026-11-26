@@ -19,10 +19,37 @@
 //! `%_app%`, `%_date%`, `%_total_files%`, `%_counter%` (1-based loop index).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::model::AudioFile;
-use crate::script;
+use crate::script::{self, ScriptError};
+
+/// Why loading, parsing or rendering an export template failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    /// The template file could not be read.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The template file.
+        path: PathBuf,
+        /// The underlying OS error.
+        source: std::io::Error,
+    },
+    /// A `$loop(`, `$loopend(` or `$filename(` with no closing `)`.
+    /// `&'static str` = a string literal baked into the program, so no
+    /// allocation is needed.
+    #[error("Unclosed {0}(")]
+    UnclosedDirective(&'static str),
+    /// `$loopend()` with no open loop.
+    #[error("$loopend() without matching $loop()")]
+    UnmatchedLoopEnd,
+    /// `$loop()` that is never closed.
+    #[error("$loop() without matching $loopend()")]
+    UnclosedLoop,
+    /// A format string inside the template has a syntax error.
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+}
 
 /// Output text encoding selected by `$filename(...,encoding)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,13 +78,27 @@ pub struct Template {
 }
 
 impl Template {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    /// Read and parse a `.mte` file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExportError::Io`] if the file cannot be read, or a parse
+    /// error as described for [`Template::parse`].
+    pub fn load(path: &Path) -> Result<Self, ExportError> {
+        let bytes = std::fs::read(path).map_err(|source| ExportError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Template::parse(&String::from_utf8_lossy(&bytes))
     }
 
     /// Parse template source text.
-    pub fn parse(src: &str) -> Result<Self, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExportError::UnclosedDirective`], [`ExportError::UnmatchedLoopEnd`]
+    /// or [`ExportError::UnclosedLoop`] for malformed directives.
+    pub fn parse(src: &str) -> Result<Self, ExportError> {
         let mut default_name = None;
         let mut encoding = Encoding::Utf8;
 
@@ -90,21 +131,25 @@ impl Template {
 
             if lower.starts_with("$loopend(") {
                 // `$loopend()` closes the innermost loop.
-                let close = matching_paren(rest, "$loopend".len()).ok_or("Unclosed $loopend(")?;
+                let close = matching_paren(rest, "$loopend".len())
+                    .ok_or(ExportError::UnclosedDirective("$loopend"))?;
                 flush(&mut text, &mut stack);
+                // The bottom entry is the document itself, so a loop can only
+                // be closed while at least two entries are on the stack.
                 if stack.len() < 2 {
-                    return Err("$loopend() without matching $loop()".into());
+                    return Err(ExportError::UnmatchedLoopEnd);
                 }
-                let (key, children) = stack.pop().unwrap();
+                let (key, children) = stack.pop().expect("stack has >= 2 entries");
                 stack
                     .last_mut()
-                    .unwrap()
+                    .expect("stack never empty")
                     .1
                     .push(TNode::Loop { key, children });
                 i += close + 1;
             } else if lower.starts_with("$loop(") {
                 let open = "$loop".len();
-                let close = matching_paren(rest, open).ok_or("Unclosed $loop(")?;
+                let close =
+                    matching_paren(rest, open).ok_or(ExportError::UnclosedDirective("$loop"))?;
                 // Only the first argument (the grouping key) is used; Mp3tag
                 // allows an optional second "max count" argument which we ignore.
                 let inner = &rest[open + 1..close];
@@ -114,7 +159,8 @@ impl Template {
                 i += close + 1;
             } else if lower.starts_with("$filename(") {
                 let open = "$filename".len();
-                let close = matching_paren(rest, open).ok_or("Unclosed $filename(")?;
+                let close = matching_paren(rest, open)
+                    .ok_or(ExportError::UnclosedDirective("$filename"))?;
                 let (name, enc) = split_top_level_comma(&rest[open + 1..close]);
                 let name = name.trim();
                 if !name.is_empty() {
@@ -130,24 +176,34 @@ impl Template {
                 i += close + 1;
             } else {
                 // Copy one (possibly multi-byte) character.
-                let ch = rest.chars().next().unwrap();
+                let ch = rest
+                    .chars()
+                    .next()
+                    .expect("loop runs only while input remains");
                 text.push(ch);
                 i += ch.len_utf8();
             }
         }
         flush(&mut text, &mut stack);
-        if stack.len() != 1 {
-            return Err("$loop() without matching $loopend()".into());
-        }
+        // `let [x] = ... else` destructures a vector holding exactly one
+        // entry; anything else means a `$loop()` was left open.
+        let Ok([(_, nodes)]) = <[_; 1]>::try_from(stack) else {
+            return Err(ExportError::UnclosedLoop);
+        };
         Ok(Template {
             default_name,
             encoding,
-            nodes: stack.pop().unwrap().1,
+            nodes,
         })
     }
 
     /// Render the template for `files` (in File List order).
-    pub fn render(&self, files: &[&AudioFile]) -> Result<String, String> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExportError::Script`] if a format string in the template has
+    /// a syntax error.
+    pub fn render(&self, files: &[&AudioFile]) -> Result<String, ExportError> {
         let globals = Globals {
             date: chrono::Local::now().format("%d.%m.%Y").to_string(),
             total: files.len(),
@@ -181,7 +237,7 @@ fn render_nodes(
     files: &[&AudioFile],
     globals: &Globals,
     counter: usize,
-) -> Result<String, String> {
+) -> Result<String, ExportError> {
     let mut out = String::new();
     // Resolver: special export variables first, then the group's first file.
     let resolve = |name: &str| -> Option<String> {
@@ -318,8 +374,18 @@ mod tests {
 
     #[test]
     fn unbalanced_loops_error() {
-        assert!(Template::parse("$loop(%a%)x").is_err());
-        assert!(Template::parse("x$loopend()").is_err());
+        assert!(matches!(
+            Template::parse("$loop(%a%)x"),
+            Err(ExportError::UnclosedLoop)
+        ));
+        assert!(matches!(
+            Template::parse("x$loopend()"),
+            Err(ExportError::UnmatchedLoopEnd)
+        ));
+        assert!(matches!(
+            Template::parse("$loop(%a%"),
+            Err(ExportError::UnclosedDirective("$loop"))
+        ));
     }
 
     /// Every template shipped in `data/export` must parse and render.

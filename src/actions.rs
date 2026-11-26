@@ -147,8 +147,13 @@ pub struct ActionOutcome {
 
 impl ActionGroup {
     /// Load an action group from disk. The group name is the file stem.
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if the file cannot be read. Parsing itself never
+    /// fails: unknown lines are skipped, as Mp3tag does.
+    pub fn load(path: &Path) -> std::io::Result<Self> {
+        let bytes = std::fs::read(path)?;
         // Files may be UTF-8 or legacy ANSI; lossy decoding is good enough
         // because non-ASCII characters are normally written as \xHH escapes.
         let text = String::from_utf8_lossy(&bytes);

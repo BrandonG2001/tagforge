@@ -1,1 +1,4 @@
 /target
+
+# Secrets (API tokens such as a future Discogs token) live here only.
+.env

@@ -23,6 +23,33 @@ use std::sync::Arc;
 use image::{ImageFormat, imageops::FilterType};
 use lofty::picture::MimeType;
 
+/// Why loading, decoding or re-encoding a cover image failed.
+#[derive(Debug, thiserror::Error)]
+pub enum CoverError {
+    /// The image file could not be read.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The image file.
+        path: PathBuf,
+        /// The underlying OS error.
+        source: std::io::Error,
+    },
+    /// The file is not one of the formats tags can carry.
+    #[error("{}: not a JPEG/PNG/GIF/BMP image", .0.display())]
+    NotAnImage(PathBuf),
+    /// The file looks like an image but its header is truncated or corrupt.
+    #[error("{}: {source}", path.display())]
+    Corrupt {
+        /// The image file.
+        path: PathBuf,
+        /// The decoder's error.
+        source: image::ImageError,
+    },
+    /// Decoding or encoding in-memory image bytes failed.
+    #[error(transparent)]
+    Image(#[from] image::ImageError),
+}
+
 /// Image formats we accept as cover art (the ones tag formats commonly use).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverFormat {
@@ -137,17 +164,30 @@ pub fn human_size(bytes: usize) -> String {
 
 /// Read an image file from disk for use as a cover. Rejects files that are
 /// not JPEG/PNG/GIF/BMP or that cannot be decoded.
-pub fn load_image_file(path: &Path) -> Result<Arc<Vec<u8>>, String> {
-    let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+///
+/// # Errors
+///
+/// Returns [`CoverError::Io`] if the file cannot be read,
+/// [`CoverError::NotAnImage`] for other formats and [`CoverError::Corrupt`]
+/// if the image header is damaged.
+pub fn load_image_file(path: &Path) -> Result<Arc<Vec<u8>>, CoverError> {
+    let io_error = |source| CoverError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let data = std::fs::read(path).map_err(io_error)?;
     if CoverFormat::detect(&data).is_none() {
-        return Err(format!("{}: not a JPEG/PNG/GIF/BMP image", path.display()));
+        return Err(CoverError::NotAnImage(path.to_path_buf()));
     }
     // Decode the header to catch truncated or corrupt files early.
     image::ImageReader::new(Cursor::new(&data))
         .with_guessed_format()
-        .map_err(|e| e.to_string())?
+        .map_err(io_error)?
         .into_dimensions()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|source| CoverError::Corrupt {
+            path: path.to_path_buf(),
+            source,
+        })?;
     Ok(Arc::new(data))
 }
 
@@ -163,8 +203,12 @@ pub fn dimensions(data: &[u8]) -> Option<(u32, u32)> {
 /// Decode image bytes to RGBA pixels for display, scaled down so the longer
 /// side is at most `max_side` pixels (the texture doesn't need more).
 /// Returns (width, height, rgba bytes).
-pub fn decode_for_display(data: &[u8], max_side: u32) -> Result<(u32, u32, Vec<u8>), String> {
-    let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
+///
+/// # Errors
+///
+/// Returns [`CoverError::Image`] if the bytes cannot be decoded.
+pub fn decode_for_display(data: &[u8], max_side: u32) -> Result<(u32, u32, Vec<u8>), CoverError> {
+    let img = image::load_from_memory(data)?;
     let img = if img.width() > max_side || img.height() > max_side {
         img.thumbnail(max_side, max_side)
     } else {
@@ -180,8 +224,12 @@ pub fn decode_for_display(data: &[u8], max_side: u32) -> Result<(u32, u32, Vec<u
 ///
 /// This matches Mp3tag's "Scale proportionally" + "max. size" mode. Its other
 /// modes (crop/scale to square, keep original format) are not implemented.
-pub fn adjust(data: &[u8], max_side: u32, quality: u8) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(data).map_err(|e| e.to_string())?;
+///
+/// # Errors
+///
+/// Returns [`CoverError::Image`] if decoding or JPEG encoding fails.
+pub fn adjust(data: &[u8], max_side: u32, quality: u8) -> Result<Vec<u8>, CoverError> {
+    let img = image::load_from_memory(data)?;
     let img = if img.width() > max_side || img.height() > max_side {
         img.resize(max_side, max_side, FilterType::Lanczos3)
     } else {
@@ -192,7 +240,7 @@ pub fn adjust(data: &[u8], max_side: u32, quality: u8) -> Result<Vec<u8>, String
     let mut out = Vec::new();
     let encoder =
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100));
-    rgb.write_with_encoder(encoder).map_err(|e| e.to_string())?;
+    rgb.write_with_encoder(encoder)?;
     Ok(out)
 }
 
